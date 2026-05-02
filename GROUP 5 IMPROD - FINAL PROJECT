@@ -1,0 +1,325 @@
+#include <iostream>
+#include <vector>
+#include <set>
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <cctype>
+#include <utility>
+
+using namespace std;
+
+/* =========================
+   CELL CLASS
+========================= */
+class Cell {
+private:
+    int value;
+    bool isFixed;
+
+    vector<int> colHints;
+    vector<int> rowHints;
+    vector<int> boxHints;
+    vector<int> consolidatedHints;
+
+public:
+    Cell() {
+        value = 0;
+        isFixed = false;
+    }
+
+    int getValue() const { return value; }
+
+    void setValue(int v) {
+        value = v;
+
+        if (v != 0) {
+            colHints.clear();
+            rowHints.clear();
+            boxHints.clear();
+            consolidatedHints.clear();
+        }
+    }
+
+    bool getFixed() const { return isFixed; }
+    void setFixed(bool f) { isFixed = f; }
+
+    void setColHints(vector<int> h) { colHints = h; }
+    void setRowHints(vector<int> h) { rowHints = h; }
+    void setBoxHints(vector<int> h) { boxHints = h; }
+
+    vector<int> getConsolidatedHints() const { return consolidatedHints; }
+
+    void refreshConsolidatedHints() {
+        consolidatedHints.clear();
+
+        set<int> r(rowHints.begin(), rowHints.end());
+        set<int> c(colHints.begin(), colHints.end());
+        set<int> b(boxHints.begin(), boxHints.end());
+
+        for (int n : r) {
+            if (c.count(n) && b.count(n))
+                consolidatedHints.push_back(n);
+        }
+    }
+
+    // ================= NEW FEATURE =================
+    void printAllHints() const {
+        cout << "Row Hints: ";
+        for (int n : rowHints) cout << n << " ";
+        cout << "\n";
+
+        cout << "Column Hints: ";
+        for (int n : colHints) cout << n << " ";
+        cout << "\n";
+
+        cout << "Box Hints: ";
+        for (int n : boxHints) cout << n << " ";
+        cout << "\n";
+
+        cout << "Consolidated Hints: ";
+        for (int n : consolidatedHints) cout << n << " ";
+        cout << "\n";
+    }
+};
+
+/* =========================
+   SUDOKU BOARD CLASS
+========================= */
+class SudokuBoard {
+private:
+    Cell grid[9][9];
+    Cell originalGrid[9][9];
+
+    vector<int> getMissingNumbers(set<int> existing) {
+        vector<int> missing;
+        for (int i = 1; i <= 9; i++)
+            if (!existing.count(i))
+                missing.push_back(i);
+        return missing;
+    }
+
+    bool isValidGroup(vector<int> nums) {
+        set<int> s(nums.begin(), nums.end());
+        return s.size() == 9 && !s.count(0);
+    }
+
+public:
+    pair<int,int> translateAddress(string addr) {
+        char colChar = toupper(addr[0]);
+        char rowChar = addr[1];
+        return {rowChar - '1', colChar - 'A'};
+    }
+
+    void loadPuzzle() {
+        int preset[9][9] = {
+            {0,0,0,0,4,0,9,0,0},
+            {0,8,0,6,7,0,0,0,0},
+            {9,0,2,8,0,0,4,0,0},
+            {0,9,1,0,0,0,0,0,0},
+            {0,4,0,3,6,0,1,0,2},
+            {0,0,0,0,0,0,5,0,4},
+            {0,0,0,0,0,0,7,0,1},
+            {0,2,8,0,0,1,0,3,0},
+            {1,0,3,7,0,6,8,0,0}
+        };
+
+        for (int i = 0; i < 9; i++) {
+            for (int j = 0; j < 9; j++) {
+                int val = preset[i][j];
+                grid[i][j].setValue(val);
+                if (val != 0)
+                    grid[i][j].setFixed(true);
+
+                originalGrid[i][j] = grid[i][j];
+            }
+        }
+
+        fullRecalculate();
+    }
+
+    void displayBoard() {
+        cout << "\n    A B C   D E F   G H I\n";
+        cout << "  +-------+-------+-------+\n";
+
+        for (int i = 0; i < 9; i++) {
+            cout << i + 1 << " | ";
+
+            for (int j = 0; j < 9; j++) {
+                int v = grid[i][j].getValue();
+                if (v == 0) cout << ". ";
+                else cout << v << " ";
+
+                if ((j + 1) % 3 == 0) cout << "| ";
+            }
+            cout << "\n";
+
+            if ((i + 1) % 3 == 0)
+                cout << "  +-------+-------+-------+\n";
+        }
+    }
+
+    void fullRecalculate() {
+        for (int i = 0; i < 9; i++) {
+            set<int> rowSet, colSet;
+
+            for (int j = 0; j < 9; j++) {
+                if (grid[i][j].getValue())
+                    rowSet.insert(grid[i][j].getValue());
+
+                if (grid[j][i].getValue())
+                    colSet.insert(grid[j][i].getValue());
+            }
+
+            auto rowMissing = getMissingNumbers(rowSet);
+            auto colMissing = getMissingNumbers(colSet);
+
+            for (int j = 0; j < 9; j++) {
+                if (!grid[i][j].getValue())
+                    grid[i][j].setRowHints(rowMissing);
+
+                if (!grid[j][i].getValue())
+                    grid[j][i].setColHints(colMissing);
+            }
+        }
+
+        for (int i = 0; i < 9; i += 3)
+            for (int j = 0; j < 9; j += 3) {
+
+                set<int> boxSet;
+
+                for (int r = i; r < i + 3; r++)
+                    for (int c = j; c < j + 3; c++)
+                        if (grid[r][c].getValue())
+                            boxSet.insert(grid[r][c].getValue());
+
+                auto missing = getMissingNumbers(boxSet);
+
+                for (int r = i; r < i + 3; r++)
+                    for (int c = j; c < j + 3; c++)
+                        if (!grid[r][c].getValue())
+                            grid[r][c].setBoxHints(missing);
+            }
+
+        for (int i = 0; i < 9; i++)
+            for (int j = 0; j < 9; j++)
+                if (!grid[i][j].getValue())
+                    grid[i][j].refreshConsolidatedHints();
+    }
+
+    void printDetailedCell(int row, int col) const {
+        char colLetter = 'A' + col;
+
+        cout << "\n--- Cell " << colLetter << row + 1 << " ---\n";
+        cout << "Value: " << grid[row][col].getValue() << "\n";
+        cout << "Fixed: " << (grid[row][col].getFixed() ? "Yes" : "No") << "\n\n";
+
+        grid[row][col].printAllHints();
+    }
+
+    bool validateAnswer(int row, int col, int val) {
+        auto hints = grid[row][col].getConsolidatedHints();
+        return find(hints.begin(), hints.end(), val) != hints.end();
+    }
+
+    void assignValue(int row, int col, int val) {
+        if (!grid[row][col].getFixed()) {
+            grid[row][col].setValue(val);
+            fullRecalculate();
+        }
+    }
+
+    void resetPuzzle() {
+        for (int i = 0; i < 9; i++)
+            for (int j = 0; j < 9; j++)
+                grid[i][j] = originalGrid[i][j];
+
+        fullRecalculate();
+    }
+};
+
+/* =========================
+   GAME MANAGER
+========================= */
+class GameManager {
+private:
+    SudokuBoard board;
+
+public:
+    void displayMenu() {
+        cout << "\n====================\n";
+        cout << "     SUDOKU MENU     \n";
+        cout << "====================\n";
+        cout << "1. Solve Cell\n";
+        cout << "2. Check Cell\n";
+        cout << "3. Reset Puzzle\n";
+        cout << "4. Exit\n";
+        cout << "====================\n";
+        cout << "Choice: ";
+    }
+
+    void start() {
+        board.loadPuzzle();
+        board.displayBoard();
+
+        while (true) {
+            int choice;
+            displayMenu();
+            cin >> choice;
+
+            if (choice == 1) {
+                string addr;
+                int val;
+
+                cout << "Cell (A1): ";
+                cin >> addr;
+
+                cout << "Value (1-9): ";
+                cin >> val;
+
+                try {
+                    auto [row, col] = board.translateAddress(addr);
+
+                    if (board.validateAnswer(row, col, val)) {
+                        board.assignValue(row, col, val);
+                        cout << "Valid!\n";
+                        board.displayBoard();
+                    } else {
+                        cout << "Invalid move!\n";
+                    }
+                } catch (...) {
+                    cout << "Invalid input!\n";
+                }
+
+            } else if (choice == 2) {
+                string addr;
+                cout << "Cell: ";
+                cin >> addr;
+
+                try {
+                    auto [row, col] = board.translateAddress(addr);
+                    board.printDetailedCell(row, col);
+                } catch (...) {
+                    cout << "Invalid input!\n";
+                }
+
+            } else if (choice == 3) {
+                board.resetPuzzle();
+                board.displayBoard();
+
+            } else if (choice == 4) {
+                cout << "Goodbye!\n";
+                break;
+            }
+        }
+    }
+};
+
+/* =========================
+   MAIN
+========================= */
+int main() {
+    GameManager game;
+    game.start();
+    return 0;
+} 
