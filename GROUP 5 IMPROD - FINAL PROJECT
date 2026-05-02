@@ -63,7 +63,7 @@ public:
         }
     }
 
-    // ================= NEW FEATURE =================
+    // ================= HINTS FEATURE =================
     void printAllHints() const {
         cout << "Row Hints: ";
         for (int n : rowHints) cout << n << " ";
