@@ -1,0 +1,362 @@
+#include <iostream>
+#include <vector>
+#include <set>
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <cctype>
+#include <utility>
+
+using namespace std;
+
+/* =========================
+   CELL CLASS
+   - Stores a single Sudoku cell
+   - Holds value, fixed flag, and four hint vectors
+========================= */
+class Cell {
+private:
+    int value;
+    bool isFixed;
+    vector<int> colHints;
+    vector<int> rowHints;
+    vector<int> boxHints;
+    vector<int> consolidatedHints;
+
+public:
+    Cell() : value(0), isFixed(false) {}
+
+    int getValue() const { return value; }
+
+    void setValue(int v) {
+        value = v;
+        if (v != 0) {
+            // A filled cell needs no hints
+            colHints.clear();
+            rowHints.clear();
+            boxHints.clear();
+            consolidatedHints.clear();
+        }
+    }
+
+    bool getFixed() const { return isFixed; }
+    void setFixed(bool f) { isFixed = f; }
+
+    void setColHints(const vector<int>& h) { colHints = h; }
+    void setRowHints(const vector<int>& h) { rowHints = h; }
+    void setBoxHints(const vector<int>& h) { boxHints = h; }
+
+    vector<int> getConsolidatedHints() const { return consolidatedHints; }
+
+    // Compute consolidated hints = intersection of row, col, box hints
+    void refreshConsolidatedHints() {
+        consolidatedHints.clear();
+        set<int> r(rowHints.begin(), rowHints.end());
+        set<int> c(colHints.begin(), colHints.end());
+        set<int> b(boxHints.begin(), boxHints.end());
+
+        for (int n : r) {
+            if (c.count(n) && b.count(n)) {
+                consolidatedHints.push_back(n);
+            }
+        }
+    }
+
+    // Display all hint arrays for a cell (used in Check Cell)
+    void printAllHints() const {
+        cout << "Row Hints: ";
+        for (int n : rowHints) cout << n << " ";
+        cout << "\n";
+        cout << "Column Hints: ";
+        for (int n : colHints) cout << n << " ";
+        cout << "\n";
+        cout << "Box Hints: ";
+        for (int n : boxHints) cout << n << " ";
+        cout << "\n";
+        cout << "Consolidated Hints: ";
+        for (int n : consolidatedHints) cout << n << " ";
+        cout << "\n";
+    }
+};
+
+/* =========================
+   SUDOKU BOARD CLASS
+   - 9x9 grid of Cell objects
+   - Reactive update engine updates only affected row, column, and 3x3 box
+========================= */
+class SudokuBoard {
+private:
+    Cell grid[9][9];
+    Cell originalGrid[9][9];
+
+    // Helper: return numbers 1-9 not present in the set
+    vector<int> getMissingNumbers(const set<int>& existing) {
+        vector<int> missing;
+        for (int i = 1; i <= 9; i++) {
+            if (!existing.count(i)) missing.push_back(i);
+        }
+        return missing;
+    }
+
+    // Check if a full group of 9 numbers is a valid solved group (not used in core logic)
+    bool isValidGroup(vector<int> nums) {
+        set<int> s(nums.begin(), nums.end());
+        return s.size() == 9 && !s.count(0);
+    }
+
+public:
+    // Translate "A1" → (row=0, col=0)
+    pair<int,int> translateAddress(string addr) {
+        char colChar = toupper(addr[0]);
+        char rowChar = addr[1];
+        return {rowChar - '1', colChar - 'A'};
+    }
+
+    // Load the initial puzzle and compute hints for entire board
+    void loadPuzzle() {
+        int preset[9][9] = {
+            {0,0,0,0,4,0,9,0,0},
+            {0,8,0,6,7,0,0,0,0},
+            {9,0,2,8,0,0,4,0,0},
+            {0,9,1,0,0,0,0,0,0},
+            {0,4,0,3,6,0,1,0,2},
+            {0,0,0,0,0,0,5,0,4},
+            {0,0,0,0,0,0,7,0,1},
+            {0,2,8,0,0,1,0,3,0},
+            {1,0,3,7,0,6,8,0,0}
+        };
+
+        for (int i = 0; i < 9; i++) {
+            for (int j = 0; j < 9; j++) {
+                int val = preset[i][j];
+                grid[i][j].setValue(val);
+                if (val != 0) grid[i][j].setFixed(true);
+                originalGrid[i][j] = grid[i][j];
+            }
+        }
+        fullRecalculate(); // initial hint calculation (whole board, acceptable once)
+    }
+
+    // Display the Sudoku board with grid lines
+    void displayBoard() {
+        cout << "\n    A B C   D E F   G H I\n";
+        cout << "  +-------+-------+-------+\n";
+        for (int i = 0; i < 9; i++) {
+            cout << i + 1 << " | ";
+            for (int j = 0; j < 9; j++) {
+                int v = grid[i][j].getValue();
+                if (v == 0) cout << ". ";
+                else cout << v << " ";
+                if ((j + 1) % 3 == 0) cout << "| ";
+            }
+            cout << "\n";
+            if ((i + 1) % 3 == 0)
+                cout << "  +-------+-------+-------+\n";
+        }
+    }
+
+    // Full hint recalculation (used only for initialisation and reset)
+    void fullRecalculate() {
+        // Update all row hints
+        for (int i = 0; i < 9; i++) {
+            set<int> rowSet;
+            for (int j = 0; j < 9; j++)
+                if (grid[i][j].getValue()) rowSet.insert(grid[i][j].getValue());
+            auto rowMissing = getMissingNumbers(rowSet);
+            for (int j = 0; j < 9; j++)
+                if (!grid[i][j].getValue()) grid[i][j].setRowHints(rowMissing);
+        }
+
+        // Update all column hints
+        for (int j = 0; j < 9; j++) {
+            set<int> colSet;
+            for (int i = 0; i < 9; i++)
+                if (grid[i][j].getValue()) colSet.insert(grid[i][j].getValue());
+            auto colMissing = getMissingNumbers(colSet);
+            for (int i = 0; i < 9; i++)
+                if (!grid[i][j].getValue()) grid[i][j].setColHints(colMissing);
+        }
+
+        // Update all box hints
+        for (int r = 0; r < 9; r += 3) {
+            for (int c = 0; c < 9; c += 3) {
+                set<int> boxSet;
+                for (int i = r; i < r + 3; i++)
+                    for (int j = c; j < c + 3; j++)
+                        if (grid[i][j].getValue()) boxSet.insert(grid[i][j].getValue());
+                auto boxMissing = getMissingNumbers(boxSet);
+                for (int i = r; i < r + 3; i++)
+                    for (int j = c; j < c + 3; j++)
+                        if (!grid[i][j].getValue()) grid[i][j].setBoxHints(boxMissing);
+            }
+        }
+
+        // Consolidate hints for every empty cell
+        for (int i = 0; i < 9; i++)
+            for (int j = 0; j < 9; j++)
+                if (!grid[i][j].getValue()) grid[i][j].refreshConsolidatedHints();
+    }
+
+    // ============ REACTIVE UPDATE ENGINE ============
+    // After a value is placed at (row, col), only the row, column,
+    // and 3x3 box that contain this cell are updated.
+    void updateAffectedGroups(int row, int col) {
+        bool touched[9][9] = {false};   // track cells that need consolidation
+
+        // ---- Row hints ----
+        set<int> rowSet;
+        for (int j = 0; j < 9; j++)
+            if (grid[row][j].getValue()) rowSet.insert(grid[row][j].getValue());
+        auto rowMissing = getMissingNumbers(rowSet);
+        for (int j = 0; j < 9; j++) {
+            if (!grid[row][j].getValue()) {
+                grid[row][j].setRowHints(rowMissing);
+                touched[row][j] = true;
+            }
+        }
+
+        // ---- Column hints ----
+        set<int> colSet;
+        for (int i = 0; i < 9; i++)
+            if (grid[i][col].getValue()) colSet.insert(grid[i][col].getValue());
+        auto colMissing = getMissingNumbers(colSet);
+        for (int i = 0; i < 9; i++) {
+            if (!grid[i][col].getValue()) {
+                grid[i][col].setColHints(colMissing);
+                touched[i][col] = true;
+            }
+        }
+
+        // ---- 3x3 box hints ----
+        int startRow = (row / 3) * 3;
+        int startCol = (col / 3) * 3;
+        set<int> boxSet;
+        for (int i = startRow; i < startRow + 3; i++)
+            for (int j = startCol; j < startCol + 3; j++)
+                if (grid[i][j].getValue()) boxSet.insert(grid[i][j].getValue());
+        auto boxMissing = getMissingNumbers(boxSet);
+        for (int i = startRow; i < startRow + 3; i++) {
+            for (int j = startCol; j < startCol + 3; j++) {
+                if (!grid[i][j].getValue()) {
+                    grid[i][j].setBoxHints(boxMissing);
+                    touched[i][j] = true;
+                }
+            }
+        }
+
+        // Refresh consolidated hints for all cells that were touched
+        for (int i = 0; i < 9; i++)
+            for (int j = 0; j < 9; j++)
+                if (touched[i][j]) grid[i][j].refreshConsolidatedHints();
+    }
+
+    // Print detailed info about a cell (for "Check Cell")
+    void printDetailedCell(int row, int col) const {
+        char colLetter = 'A' + col;
+        cout << "\n--- Cell " << colLetter << row + 1 << " ---\n";
+        cout << "Value: " << grid[row][col].getValue() << "\n";
+        cout << "Fixed: " << (grid[row][col].getFixed() ? "Yes" : "No") << "\n\n";
+        grid[row][col].printAllHints();
+    }
+
+    // Check if a proposed value is legal (present in consolidated hints)
+    bool validateAnswer(int row, int col, int val) {
+        auto hints = grid[row][col].getConsolidatedHints();
+        return find(hints.begin(), hints.end(), val) != hints.end();
+    }
+
+    // Place a value if the cell is not fixed, then trigger reactive update
+    void assignValue(int row, int col, int val) {
+        if (!grid[row][col].getFixed()) {
+            grid[row][col].setValue(val);
+            // Update only the affected row, column, and box (not the whole board)
+            updateAffectedGroups(row, col);
+        }
+    }
+
+    // Reset the board to the initial puzzle and recompute all hints
+    void resetPuzzle() {
+        for (int i = 0; i < 9; i++)
+            for (int j = 0; j < 9; j++)
+                grid[i][j] = originalGrid[i][j];
+        fullRecalculate();
+    }
+};
+
+/* =========================
+   GAME MANAGER
+   - Handles user interaction and menu loop
+========================= */
+class GameManager {
+private:
+    SudokuBoard board;
+
+    void displayMenu() {
+        cout << "\n====================\n";
+        cout << "     SUDOKU MENU     \n";
+        cout << "====================\n";
+        cout << "1. Solve Cell\n";
+        cout << "2. Check Cell\n";
+        cout << "3. Reset Puzzle\n";
+        cout << "4. Exit\n";
+        cout << "====================\n";
+        cout << "Choice: ";
+    }
+
+public:
+    void start() {
+        board.loadPuzzle();
+        board.displayBoard();
+
+        while (true) {
+            int choice;
+            displayMenu();
+            cin >> choice;
+
+            if (choice == 1) {
+                string addr; int val;
+                cout << "Cell (A1): "; cin >> addr;
+                cout << "Value (1-9): "; cin >> val;
+                try {
+                    auto [row, col] = board.translateAddress(addr);
+                    if (board.validateAnswer(row, col, val)) {
+                        board.assignValue(row, col, val);
+                        cout << "Valid!\n";
+                        board.displayBoard();
+                    } else {
+                        cout << "Invalid move!\n";
+                    }
+                } catch (...) {
+                    cout << "Invalid input!\n";
+                }
+            }
+            else if (choice == 2) {
+                string addr;
+                cout << "Cell: "; cin >> addr;
+                try {
+                    auto [row, col] = board.translateAddress(addr);
+                    board.printDetailedCell(row, col);
+                } catch (...) {
+                    cout << "Invalid input!\n";
+                }
+            }
+            else if (choice == 3) {
+                board.resetPuzzle();
+                board.displayBoard();
+            }
+            else if (choice == 4) {
+                cout << "Goodbye!\n";
+                break;
+            }
+        }
+    }
+};
+
+/* =========================
+   MAIN
+========================= */
+int main() {
+    GameManager game;
+    game.start();
+    return 0;
+}
